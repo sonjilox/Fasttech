@@ -4,7 +4,7 @@
 
 ## Скачать и запустить
 
-Понадобятся Git, Python 3.10 или новее и доступ к приватному репозиторию.
+Понадобятся Git и Python 3.10 или новее. Вход в GitHub для скачивания не требуется.
 
 ```sh
 git clone https://github.com/sonjilox/Fasttech.git
