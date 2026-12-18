@@ -8,6 +8,7 @@ from itertools import zip_longest
 from pathlib import Path
 import platform
 import shutil
+import subprocess
 import sys
 import time
 
@@ -103,9 +104,36 @@ def system_info(distro):
     return info
 
 
+def open_dashboard(logo):
+    tmux = shutil.which("tmux")
+    if not tmux:
+        raise SystemExit("Fasttech: install tmux to use --live.")
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        raise SystemExit("Fasttech: --live needs an interactive terminal.")
+
+    columns, rows = shutil.get_terminal_size()
+    dashboard_rows = 11 if columns >= 76 else 19
+    if rows < dashboard_rows + 5:
+        raise SystemExit("Fasttech: enlarge the terminal to fit the dashboard and shell.")
+
+    dashboard = [
+        "split-window", "-v", "-b", "-d", "-l", str(dashboard_rows),
+        sys.executable, str(Path(__file__).resolve()), "--loop", "--logo", logo,
+    ]
+    if os.environ.get("TMUX"):
+        command = dashboard
+    else:
+        name = f"fasttech-{os.getpid()}"
+        command = ["new-session", "-s", name, "-c", os.getcwd(), ";", *dashboard]
+    return subprocess.call([tmux, *command])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--static", action="store_true", help="print one frame")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--static", action="store_true", help="print one frame")
+    mode.add_argument("--loop", action="store_true", help="rotate until Ctrl+C")
+    mode.add_argument("--live", action="store_true", help="rotate above an interactive shell with tmux")
     parser.add_argument("--logo", choices=LOGOS, help="choose a logo manually")
     args = parser.parse_args()
 
@@ -115,6 +143,9 @@ def main():
         distro = {}
     identifiers = [distro.get("ID", ""), *distro.get("ID_LIKE", "").split()]
     logo_name = args.logo or next((key for key in identifiers if key in LOGOS), "linux")
+    if args.live:
+        raise SystemExit(open_dashboard(logo_name))
+
     info = system_info(distro)
     terminal = sys.stdout.isatty() and os.environ.get("TERM") not in (None, "dumb")
 
@@ -138,7 +169,7 @@ def main():
     try:
         print("\033[?1049h\033[?25l", end="", flush=True)
         elapsed = time.monotonic() - start
-        while elapsed < 1.0:
+        while args.loop or elapsed < 1.0:
             angle = elapsed * math.tau
             print("\033[H\033[J" + frame(angle), end="", flush=True)
             time.sleep(1 / 24)
