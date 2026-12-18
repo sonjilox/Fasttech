@@ -10,6 +10,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import textwrap
 import time
 
 LOGOS = {
@@ -21,11 +22,27 @@ LOGOS = {
 }
 
 
-def logo_frame(logo, angle):
-    width = 24
+PALETTES = {
+    "arch": (117, 38),
+    "ubuntu": (223, 202),
+    "debian": (218, 161),
+    "gentoo": (183, 141),
+    "linux": (229, 214),
+}
+LOGO_WIDTH = 24
+SIDE_BY_SIDE_COLUMNS = 76
+
+
+def foreground(color):
+    return f"\033[38;5;{color}m"
+
+
+def logo_frame(logo, angle, size, palette, columns):
+    width = LOGO_WIDTH * size
     center = (max(map(len, logo)) - 1) / 2
     cosine = math.cos(angle)
     sine = math.sin(angle)
+    pixel_width = max(size, round(2 * size * abs(cosine)))
     rows = []
     for line in logo:
         pixels = {}
@@ -36,13 +53,21 @@ def logo_frame(logo, angle):
                 offset = x - center
                 depth = offset * sine + thickness * cosine
                 scale = 18 / (18 - depth)
-                column = round(width / 2 + 2 * scale * (offset * cosine - thickness * sine))
-                if 0 <= column < width:
-                    pixels[column] = max(depth, pixels.get(column, -math.inf))
-        rows.append("".join(
-            ("█" if pixels[i] >= 0 else "▓") if i in pixels else " "
-            for i in range(width)
-        ))
+                column = round(width / 2 + size * 2 * scale * (offset * cosine - thickness * sine))
+                for position in range(max(0, column), min(width, column + pixel_width)):
+                    pixels[position] = max(depth, pixels.get(position, -math.inf))
+        cells = []
+        for column in range(min(width, columns)):
+            if column not in pixels:
+                cells.append(" ")
+                continue
+            lit = pixels[column] >= 0
+            if palette:
+                color = palette[0] if lit else palette[1]
+                cells.append(f"{foreground(color)}█\033[0m")
+            else:
+                cells.append("█" if lit else "▓")
+        rows.extend(["".join(cells)] * size)
     return rows
 
 
@@ -112,8 +137,10 @@ def open_dashboard(logo):
         raise SystemExit("Fasttech: --live needs an interactive terminal.")
 
     columns, rows = shutil.get_terminal_size()
-    dashboard_rows = 11 if columns >= 76 else 19
-    if rows < dashboard_rows + 5:
+    compact_rows = 11 if columns >= SIDE_BY_SIDE_COLUMNS else 19
+    expanded_rows = 17 if columns >= SIDE_BY_SIDE_COLUMNS else 27
+    dashboard_rows = min(expanded_rows, rows - 5)
+    if dashboard_rows < compact_rows:
         raise SystemExit("Fasttech: enlarge the terminal to fit the dashboard and shell.")
 
     dashboard = [
@@ -150,15 +177,37 @@ def main():
     terminal = sys.stdout.isatty() and os.environ.get("TERM") not in (None, "dumb")
 
     def frame(angle):
-        columns = shutil.get_terminal_size().columns
-        logo = logo_frame(LOGOS[logo_name], angle)
-        white = "\033[1;97m" if terminal else ""
-        reset = "\033[0m" if terminal else ""
-        if columns < 76:
-            return "\n".join([*(white + row.rstrip() + reset for row in logo), *info])
+        columns, rows = shutil.get_terminal_size()
+        side_by_side = columns >= SIDE_BY_SIDE_COLUMNS
+        palette = PALETTES[logo_name] if terminal and "NO_COLOR" not in os.environ else None
+        base_logo = LOGOS[logo_name]
+        size = 2
+
+        def layout(scale):
+            logo_width = LOGO_WIDTH * scale
+            info_width = columns - logo_width - 2 if side_by_side else columns
+            lines = []
+            for index, line in enumerate(info):
+                wrapped = textwrap.wrap(line, max(1, info_width), subsequent_indent="  " if info_width > 2 else "")
+                if palette and wrapped:
+                    label_width = len(line) if index == 0 else 10
+                    label = wrapped[0][:label_width]
+                    wrapped[0] = f"{foreground(palette[0])}{label}\033[0m{wrapped[0][label_width:]}"
+                lines.extend(wrapped)
+            height = len(base_logo) * scale
+            needed_rows = max(height, len(lines)) if side_by_side else height + len(lines)
+            return lines, needed_rows
+
+        lines, height = layout(size)
+        if columns < LOGO_WIDTH * size or height >= rows:
+            size = 1
+            lines, _ = layout(size)
+        logo = logo_frame(base_logo, angle, size, palette, columns)
+        if not side_by_side:
+            return "\n".join([*(row.rstrip() for row in logo), *lines])
         return "\n".join(
-            white + row.ljust(24) + reset + "  " + line
-            for row, line in zip_longest(logo, info, fillvalue="")
+            (row or " " * (LOGO_WIDTH * size)) + "  " + line
+            for row, line in zip_longest(logo, lines, fillvalue="")
         )
 
     if args.static or not terminal:
